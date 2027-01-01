@@ -1,0 +1,28 @@
+def ksFile = rootProject.file('signing.properties')
+def props = new Properties()
+if (ksFile.canRead()) {
+    props.load(new FileInputStream(ksFile))
+
+    if (props != null) {
+        android.signingConfigs.sign.storeFile file(props['KEYSTORE_FILE'])
+        android.signingConfigs.sign.storePassword props['KEYSTORE_PASSWORD']
+        android.signingConfigs.sign.keyAlias props['KEYSTORE_ALIAS']
+        android.signingConfigs.sign.keyPassword props['KEYSTORE_ALIAS_PASSWORD']
+    }
+} else {
+    def ciKeystore = rootProject.file('signing/whizuku-ci.p12')
+    if (ciKeystore.canRead()) {
+        // Throwaway CI debug key checked into this fork so APKs from sequential
+        // workflow runs share one signature and can update one another.
+        // Override with signing.properties for a real distribution key.
+        android.signingConfigs.sign.storeFile = ciKeystore
+        android.signingConfigs.sign.storePassword = 'whizuku-ci-2026'
+        android.signingConfigs.sign.keyAlias = 'whizuku'
+        android.signingConfigs.sign.keyPassword = 'whizuku-ci-2026'
+    } else {
+        android.signingConfigs.sign.storeFile = android.signingConfigs.debug.storeFile
+        android.signingConfigs.sign.storePassword = android.signingConfigs.debug.storePassword
+        android.signingConfigs.sign.keyAlias = android.signingConfigs.debug.keyAlias
+        android.signingConfigs.sign.keyPassword = android.signingConfigs.debug.keyPassword
+    }
+}
