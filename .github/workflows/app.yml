@@ -1,0 +1,112 @@
+name: Build Wear APKs
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wear-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Test and build APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "platform-tools" \
+            "ndk;29.0.14206865" \
+            "cmake;3.31.6" > /dev/null
+          echo 'org.gradle.caching=true' >> gradle.properties
+          echo 'org.gradle.parallel=true' >> gradle.properties
+          echo 'android.native.buildOutput=verbose' >> gradle.properties
+
+      - name: Run unit tests
+        run: ./gradlew :manager:testDebugUnitTest --stacktrace
+
+      - name: Build debug and release APKs
+        run: ./gradlew :manager:assembleDebug :manager:assembleRelease --stacktrace
+
+      - name: Collect APK artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/debug artifacts/release
+          find manager/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -exec cp {} artifacts/debug/ \;
+          find manager/build/outputs/apk/release -maxdepth 1 -name '*.apk' -exec cp {} artifacts/release/ \;
+          test "$(find artifacts/debug -name '*.apk' | wc -l)" -ge 1
+          test "$(find artifacts/release -name '*.apk' | wc -l)" -ge 1
+          (cd artifacts/debug && sha256sum *.apk > SHA256SUMS-debug.txt)
+          (cd artifacts/release && sha256sum *.apk > SHA256SUMS-release.txt)
+          ls -lh artifacts/debug artifacts/release
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: whizuku-tcp5555-debug
+          path: artifacts/debug
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: whizuku-tcp5555-release
+          path: artifacts/release
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: manager/build/reports/tests
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Publish tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          notes="Automated Wear OS build for ${tag}. The release APK uses the debug signing key unless repository signing secrets are configured; the debug APK is for adb install testing."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" artifacts/debug/*.apk artifacts/debug/SHA256SUMS-debug.txt artifacts/release/*.apk artifacts/release/SHA256SUMS-release.txt --clobber
+          else
+            gh release create "$tag" artifacts/debug/*.apk artifacts/debug/SHA256SUMS-debug.txt artifacts/release/*.apk artifacts/release/SHA256SUMS-release.txt --title "Whizuku TCP 5555 ${tag}" --notes "$notes"
+          fi
