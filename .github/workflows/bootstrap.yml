@@ -32,10 +32,10 @@ jobs:
           cp -a .bootstrap/unpacked/. .
           rm -rf .bootstrap
           chmod +x gradlew
-          git update-index --chmod=+x gradlew
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
+          git update-index --chmod=+x gradlew
           test -z "$(git status --porcelain -- .github)"
           git commit -m "feat: port persistent TCP 5555 debugging to Whizuku Wear OS"
           git push origin HEAD:main
